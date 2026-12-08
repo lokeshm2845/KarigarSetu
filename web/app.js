@@ -122,6 +122,26 @@ const S = {
 // ------------------------------------------------------------------ live events (SSE)
 function connectStream() {
   if (location.search.includes("nostream")) { S.live = true; return; }   // static screenshots
+  fetch("/api/config").then((r) => r.json()).then((c) => (c.realtime === "poll" ? pollEvents() : openSSE()))
+    .catch(() => openSSE());
+}
+// Serverless hosts (Vercel) can't hold a stream open, so there we poll for the same events.
+function pollEvents() {
+  let after = -1;
+  const tick = async () => {
+    try {
+      const r = await fetch(`/api/events?after=${after}`, { cache: "no-store" });
+      const d = await r.json();
+      setLive(true);
+      if (d.resync) { Object.values(S.chats).flat().forEach((c) => c.reload()); scheduleRefresh(); }
+      d.events.forEach((ev) => onEvent(ev));
+      after = d.seq;
+    } catch (_) { setLive(false); }
+    setTimeout(tick, document.hidden ? 6000 : 1500);
+  };
+  tick();
+}
+function openSSE() {
   let es;
   const open = () => {
     es = new EventSource("/api/stream");

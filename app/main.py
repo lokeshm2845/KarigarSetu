@@ -100,6 +100,18 @@ def health():
 
 
 # ------------------------------------------------------------------ live events
+@app.get("/api/config")
+def client_config():
+    return {"realtime": config.REALTIME}
+
+
+@app.get("/api/events")
+def events(after: int = -1):
+    """Polling alternative to /api/stream, used on serverless hosts."""
+    seq, evs, resync = BUS.since(after)
+    return {"seq": seq, "events": [json.loads(e) for e in evs], "resync": resync}
+
+
 @app.get("/api/stream")
 async def stream(request: Request):
     q = BUS.subscribe()

@@ -100,7 +100,14 @@ In the demo, the 12 fictional karigars of a Karnataka workshop use different lan
 
 ### Deploy (free)
 
-The repo includes `render.yaml` and a `Procfile`. On [Render](https://render.com): **New + → Blueprint → select this repo**. Any host that runs `uvicorn app.main:app --host 0.0.0.0 --port $PORT` works (Railway, Fly.io, a VM).
+**Render (recommended).** The repo includes `render.yaml` and a `Procfile`. On [Render](https://render.com): **New + → Blueprint → select this repo**. Render runs one long-lived server, so live updates use Server-Sent Events and every screen shares one ledger. Any host that runs `uvicorn app.main:app --host 0.0.0.0 --port $PORT` works the same way (Railway, Fly.io, a VM).
+
+**Vercel.** The repo includes `vercel.json` and `api/index.py`. On [Vercel](https://vercel.com): **Add New → Project → import this repo → Deploy** (no settings to change; Framework Preset "Other"). Or with the CLI: `npm i -g vercel`, then `vercel --prod` in this folder. On Vercel the app detects the `VERCEL` environment variable and:
+
+- keeps the SQLite ledger in `/tmp` (the only writable folder), seeded fresh on each cold start;
+- switches live updates from Server-Sent Events to polling `/api/events` every 1.5 s.
+
+Vercel may run more than one instance, and each instance has its own `/tmp` ledger, so two screens can occasionally see different data. For judging and the demo video, Render (or a local run) is the most reliable. A production version would use PostgreSQL, shared by all instances.
 
 ### Command-line demo of one order
 
@@ -126,7 +133,7 @@ The simulated dataset has 1 fictional jeweller, 12 karigars and 186 orders (4.19
 ### Tests
 
 ```bash
-python -m unittest discover -s tests -v      # 22 tests
+python -m unittest discover -s tests -v      # 23 tests
 ```
 
 ## API
@@ -165,12 +172,13 @@ app/
   agents/          seven agents + Copilot + optional Lyzr client
   ledger.py        two-party, append-only, hash-chained ledger (+ alerts, messages, meta)
   orchestrator.py  routes messages through agents and the ledger, emits live events
-  events.py        in-process event bus for Server-Sent Events
+  events.py        in-process event bus (Server-Sent Events, or polling on Vercel)
   i18n.py          reply templates in 11 languages
   names.py         karigar names in 8 Indian scripts for voice input
   state.py         projects order state from ledger entries
   seed.py          loads the simulated dataset (date-shifted) into the ledger
   main.py          FastAPI app
+api/index.py       Vercel entrypoint (vercel.json routes every path here)
 web/               single-page app (index.html, app.css, app.js), no build step
 data/              simulated dataset generator, dataset, evaluation results
 scripts/           run_demo.py, evaluate.py

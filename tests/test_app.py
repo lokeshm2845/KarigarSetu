@@ -114,5 +114,24 @@ class AppState(unittest.TestCase):
         self.assertTrue(main.verify()["ok"])
 
 
+class VercelMode(unittest.TestCase):
+    def test_entrypoint_and_polling(self):
+        import api.index as entry
+        from fastapi.testclient import TestClient
+        from app import config, main
+        config.DB_PATH = ":memory:"
+        main.STATE.clear()
+        self.assertIs(entry.app, main.app)
+        c = TestClient(main.app)
+        self.assertIn(c.get("/api/config").json()["realtime"], ("sse", "poll"))
+        first = c.get("/api/events").json()
+        self.assertEqual(first["events"], [])
+        c.post("/api/daily-check")
+        nxt = c.get(f"/api/events?after={first['seq']}").json()
+        self.assertTrue(any(e["kind"] == "refresh" for e in nxt["events"]))
+        self.assertTrue(c.get(f"/api/events?after={nxt['seq'] + 50}").json()["resync"])
+        self.assertTrue(config.DB_PATH)
+
+
 if __name__ == "__main__":
     unittest.main()

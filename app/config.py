@@ -14,8 +14,17 @@ WASTAGE_TOLERANCE_PP = float(os.getenv("WASTAGE_TOLERANCE_PP", "0.25"))
 # Deadline agent warns this many days before the due date at the latest.
 DEADLINE_WARN_DAYS = int(os.getenv("DEADLINE_WARN_DAYS", "3"))
 
+# True when running as a Vercel serverless function (Vercel sets VERCEL=1).
+ON_VERCEL = bool(os.getenv("VERCEL"))
+
 # SQLite file that holds the ledger, alerts and messages. Use ":memory:" for a throwaway run.
-DB_PATH = os.getenv("KARIGARSETU_DB", str(ROOT / "data" / "karigarsetu.db"))
+# Vercel's file system is read-only except /tmp, so the ledger lives there on Vercel.
+_DEFAULT_DB = "/tmp/karigarsetu.db" if ON_VERCEL else str(ROOT / "data" / "karigarsetu.db")
+DB_PATH = os.getenv("KARIGARSETU_DB", _DEFAULT_DB)
+
+# How browsers get live updates: "sse" (Server-Sent Events, for a normal server) or
+# "poll" (short polling of /api/events, for serverless hosts such as Vercel).
+REALTIME = os.getenv("KARIGARSETU_REALTIME", "poll" if ON_VERCEL else "sse")
 
 # "Today" for the app. Defaults to the real date. The simulated history is shifted so that it
 # always ends around this day, with some orders still with karigars.
