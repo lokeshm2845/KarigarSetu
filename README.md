@@ -4,6 +4,9 @@
 
 Tech4Bharat · GAVS 2026 · Theme: **Jeweltech** · Problem Statement **2.2**: *Gold given to karigars for job-work is tracked on trust, and disputes follow* (Agentic AI) · Team **victoryverse**
 
+**▶ Live app:** https://karigarsetu-bhj1.onrender.com · [Guided demo](https://karigarsetu-bhj1.onrender.com/#/live?autoplay) · [Jeweller console](https://karigarsetu-bhj1.onrender.com/#/console) · [Karigar app](https://karigarsetu-bhj1.onrender.com/#/karigar/K01)  
+<sub>Hosted on Render's free plan: the first visit after it has been idle takes about 30 seconds.</sub>
+
 > ⚠️ **All data in this repository is simulated.** The jeweller and karigars are fictional, and the numbers come from a seeded synthetic dataset (`data/generate_dummy_data.py`, seed 42). They are not field results.
 
 ---
