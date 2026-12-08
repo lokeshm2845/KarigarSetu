@@ -4,14 +4,20 @@ from __future__ import annotations
 import re
 
 YES = {"ok", "okay", "yes", "y", "haan", "han", "ha", "haa", "sari", "sariyagide", "houdu", "hoon", "hu",
-       "theek", "thik", "confirm", "confirmed", "correct", "ಸರಿ", "ಹೌದು", "हाँ", "हां", "ठीक", "✅", "👍"}
+       "theek", "thik", "confirm", "confirmed", "correct", "ಸರಿ", "ಹೌದು", "हाँ", "हां", "ठीक", "✅", "👍",
+       "ho", "hoy", "barobar", "barabar", "sare", "avunu", "aam", "hyan", "achha", "haanji", "sahi", "shari", "athe",
+       "हो", "होय", "बरोबर", "सही", "पक्को", "હા", "બરાબર", "ઠીક", "సరే", "అవును", "ఓకే", "சரி", "ஆம்", "ஓகே",
+       "হ্যাঁ", "ঠিক", "আচ্ছা", "ਹਾਂ", "ਠੀਕ", "ਸਹੀ", "ശരി", "അതെ", "ഓക്കെ"}
 NO = {"no", "n", "nahi", "nahin", "illa", "alla", "galat", "wrong", "tappu", "reject",
-      "ಇಲ್ಲ", "ತಪ್ಪು", "नहीं", "गलत", "❌", "👎"}
+      "ಇಲ್ಲ", "ತಪ್ಪು", "नहीं", "गलत", "❌", "👎",
+      "nako", "kadu", "ledu", "illai", "na", "bhul", "nai", "kona", "koni",
+      "नाही", "चूक", "ना", "कोनी", "ના", "નહીં", "ખોટું", "కాదు", "లేదు", "తప్పు", "இல்லை", "தவறு", "வேண்டாம்",
+      "না", "ভুল", "ਨਹੀਂ", "ਗਲਤ", "ഇല്ല", "തെറ്റ്"}
 
 
 def interpret(text: str) -> bool | None:
     """True = approve, False = reject, None = unclear (ask again)."""
-    tokens = set(re.findall(r"[\wऀ-ॿಀ-೿]+|[✅❌👍👎]", text.lower()))
+    tokens = set(re.findall(r"[\w\u0900-\u0D7F]+|[✅❌👍👎]", text.lower()))
     yes, no = bool(tokens & YES), bool(tokens & NO)
     if yes and not no:
         return True

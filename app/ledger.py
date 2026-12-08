@@ -38,6 +38,9 @@ class Ledger:
     def __init__(self, path: str = ":memory:"):
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        if path != ":memory:":
+            self.conn.execute("PRAGMA journal_mode=WAL")
+            self.conn.execute("PRAGMA synchronous=NORMAL")
         self.lock = threading.RLock()
         self._init_schema()
 
@@ -68,9 +71,79 @@ class Ledger:
                 BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
             CREATE TRIGGER IF NOT EXISTS chain_no_delete BEFORE DELETE ON chain
                 BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
+            CREATE TABLE IF NOT EXISTS alerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL, order_id TEXT NOT NULL, karigar_id TEXT,
+                message TEXT NOT NULL, date TEXT NOT NULL, open INTEGER NOT NULL DEFAULT 1, extra TEXT
+            );
+            CREATE TABLE IF NOT EXISTS messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                at TEXT NOT NULL, thread TEXT NOT NULL, sender TEXT NOT NULL,
+                text TEXT NOT NULL, text_en TEXT, lang TEXT, kind TEXT, pending_id INTEGER, extra TEXT
+            );
+            CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
             """
         )
         self.conn.commit()
+
+    # ------------------------------------------------------------- side tables
+    def add_alert(self, kind: str, order_id: str, karigar_id: str | None, message: str, on: str, **extra) -> dict:
+        with self.lock:
+            cur = self.conn.execute(
+                "INSERT INTO alerts (kind, order_id, karigar_id, message, date, extra) VALUES (?, ?, ?, ?, ?, ?)",
+                (kind, order_id, karigar_id, message, on, _canon(extra)))
+            self.conn.commit()
+            return self.alert(cur.lastrowid)
+
+    def alert(self, alert_id: int) -> dict:
+        r = self.conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone()
+        return {"id": r["id"], "kind": r["kind"], "order_id": r["order_id"], "karigar_id": r["karigar_id"],
+                "message": r["message"], "date": r["date"], "open": bool(r["open"]), **json.loads(r["extra"] or "{}")}
+
+    def alerts(self, open_only: bool = True) -> list[dict]:
+        q = "SELECT id FROM alerts" + (" WHERE open = 1" if open_only else "") + " ORDER BY id DESC"
+        return [self.alert(r["id"]) for r in self.conn.execute(q).fetchall()]
+
+    def close_alerts(self, order_id: str, kind: str | None = None) -> None:
+        with self.lock:
+            if kind:
+                self.conn.execute("UPDATE alerts SET open = 0 WHERE order_id = ? AND kind = ?", (order_id, kind))
+            else:
+                self.conn.execute("UPDATE alerts SET open = 0 WHERE order_id = ?", (order_id,))
+            self.conn.commit()
+
+    def add_message(self, thread: str, sender: str, text: str, text_en: str | None = None, lang: str = "en",
+                    kind: str = "text", pending_id: int | None = None, at=None, **extra) -> dict:
+        with self.lock:
+            cur = self.conn.execute(
+                "INSERT INTO messages (at, thread, sender, text, text_en, lang, kind, pending_id, extra)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (_ts(at), thread, sender, text, text_en or text, lang, kind, pending_id, _canon(extra)))
+            self.conn.commit()
+            return self.message(cur.lastrowid)
+
+    def message(self, mid: int) -> dict:
+        r = self.conn.execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone()
+        return {"id": r["id"], "at": r["at"], "thread": r["thread"], "sender": r["sender"], "text": r["text"],
+                "text_en": r["text_en"], "lang": r["lang"], "kind": r["kind"], "pending_id": r["pending_id"],
+                **json.loads(r["extra"] or "{}")}
+
+    def messages(self, thread: str, limit: int = 100) -> list[dict]:
+        rows = self.conn.execute("SELECT id FROM messages WHERE thread = ? ORDER BY id DESC LIMIT ?",
+                                 (thread, limit)).fetchall()
+        return [self.message(r["id"]) for r in reversed(rows)]
+
+    def get_meta(self, key: str, default=None):
+        r = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return json.loads(r["value"]) if r else default
+
+    def set_meta(self, key: str, value) -> None:
+        with self.lock:
+            self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, _canon(value)))
+            self.conn.commit()
+
+    def close(self) -> None:
+        self.conn.close()
 
     # ---------------------------------------------------------------- proposals
     def propose(self, entry_type: str, payload: dict, proposed_by: str, at=None) -> int:

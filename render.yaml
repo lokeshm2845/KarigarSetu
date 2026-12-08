@@ -1,0 +1,19 @@
+# One-click deploy on Render (free tier): New + > Blueprint > pick this repo.
+services:
+  - type: web
+    name: karigarsetu
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: GOLD_RATE_INR_PER_G
+        value: "7400"
+      # Optional: connect a Lyzr agent for the Intake fallback and the Copilot
+      - key: LYZR_API_KEY
+        sync: false
+      - key: LYZR_AGENT_ID
+        sync: false

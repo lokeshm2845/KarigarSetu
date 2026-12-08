@@ -1,15 +1,24 @@
-"""Loads the simulated dataset into a fresh ledger, replaying events up to `today`."""
+"""Loads the simulated dataset into the ledger, shifted so its history ends around `today`."""
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
-from .agents import wastage_guard
+from . import config
+from .agents import settlement, wastage_guard
 from .ledger import Ledger
+from .i18n import t as tr
+from .names import local_name
 from .orchestrator import KarigarSetu
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "dummy_dataset.json"
+# App language per karigar for the demo: a workshop in Karnataka with karigars from across India.
+# (The dataset's own `language` field is the language of their simulated voice notes and is not changed.)
+APP_LANGUAGE = {"K01": "kn", "K02": "kn", "K03": "te", "K04": "mr", "K05": "hi", "K06": "ta",
+                "K07": "raj", "K08": "ml", "K09": "gu", "K10": "kn", "K11": "bn", "K12": "pa"}
+DATE_FIELDS = ("issued_on", "due_date", "occasion_date", "returned_on", "baseline_paid_on", "ks_paid_on")
+
 
 
 def load_dataset() -> dict:
@@ -19,12 +28,36 @@ def load_dataset() -> dict:
     return json.loads(DATA.read_text(encoding="utf-8"))
 
 
-def build_app_state(today: date, db_path: str = ":memory:") -> KarigarSetu:
+def shifted_dataset(today: date) -> dict:
+    """The dataset with every date moved so that its anchor day becomes `today`."""
     data = load_dataset()
-    ks = KarigarSetu(Ledger(db_path), data["jeweller"], data["karigars"])
+    delta = today - config.DATASET_ANCHOR
+    if delta.days:
+        for o in data["orders"]:
+            for f in DATE_FIELDS:
+                if o.get(f):
+                    o[f] = (date.fromisoformat(o[f]) + delta).isoformat()
+    return data
+
+
+def open_ledger(today: date, db_path: str) -> KarigarSetu:
+    """Opens the database; seeds it from the simulated dataset only if it is empty."""
+    data = shifted_dataset(today)
+    ledger = Ledger(db_path)
+    ks = KarigarSetu(ledger, data["jeweller"], data["karigars"], publish=False)
+    if not ledger.entries():
+        _seed(ks, data, today)
+    ks.publish = True
+    return ks
+
+
+def build_app_state(today: date, db_path: str = ":memory:") -> KarigarSetu:
+    return open_ledger(today, db_path)
+
+
+def _seed(ks: KarigarSetu, data: dict, today: date) -> None:
     ledger = ks.ledger
     t = today.isoformat()
-
     events = []
     for o in data["orders"]:
         if o["issued_on"] <= t:
@@ -32,8 +65,6 @@ def build_app_state(today: date, db_path: str = ":memory:") -> KarigarSetu:
         if o["returned_on"] <= t:
             events.append((o["returned_on"], 1, "RETURN", o))
     events.sort(key=lambda e: (e[0], e[1], e[3]["order_id"]))
-
-    from .agents import settlement
 
     due_settlements: list[tuple[str, dict]] = []
 
@@ -57,8 +88,19 @@ def build_app_state(today: date, db_path: str = ":memory:") -> KarigarSetu:
             if check["flag"]:
                 ks._alert("WASTAGE", o["order_id"], check["message"], day, excess_g=check["excess_g"])
             elif o["ks_paid_on"] <= t:
-                draft = settlement.draft(current, ks.karigars[o["karigar_id"]], o["ks_paid_on"])
-                due_settlements.append((o["ks_paid_on"], draft))
+                due_settlements.append((o["ks_paid_on"],
+                                        settlement.draft(current, ks.karigars[o["karigar_id"]], o["ks_paid_on"])))
     flush(t)
+    issued_ids = [int(o["order_id"][1:]) for o in data["orders"]]
+    ledger.set_meta("max_order_id", max(issued_ids))   # live orders continue after the simulated ones
     ks.daily_check(today)
-    return ks
+    welcome_at = datetime.combine(today - timedelta(days=1), time(9, 30))
+    for k in ks.karigars.values():
+        lang = APP_LANGUAGE.get(k["id"], k.get("language", "en"))
+        ledger.set_meta(f"lang:{k['id']}", lang)
+        ledger.add_message(k["id"], "KS", tr("welcome", lang, name=local_name(k["name"], lang)),
+                           tr("welcome", "en", name=k["name"]), lang, "text", at=welcome_at)
+    ledger.add_message(ks.jeweller["id"], "KS",
+                       "Welcome to KarigarSetu. Speak or type a gold issue, for example "
+                       "“Ravi ge 42.350 gram 22 carat haar 15 January”. Ask the Copilot anything about your karigars.",
+                       None, "en", "text", at=welcome_at)

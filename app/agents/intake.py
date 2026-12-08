@@ -1,6 +1,6 @@
 """Intake Agent: turns a (transcribed) voice note or typed message into a structured ledger entry.
 
-Handles transliterated Kannada and Hindi as well as English, for example:
+Handles English, transliterated Kannada/Hindi and native script in 10 Indian languages, for example:
     "Ravi ge 42.350 gram 22 carat, haar, 15 December"
     "Suresh ko 3 tola 916 kangan dena hai, 20 Nov tak"
     "Ravi returned A001 39.700 g, scrap 0.200 g"
@@ -57,6 +57,86 @@ DAY_MONTH_RE = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)\b", re.I)
 MONTH_DAY_RE = re.compile(r"\b([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?\b", re.I)
 NUMERIC_DATE_RE = re.compile(r"\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?\b")
 IN_DAYS_RE = re.compile(r"\b(?:in\s+)?(\d{1,2})\s*(?:days|din|dina|dinadalli|dinon)\b", re.I)
+
+
+# Native-script words that browser speech recognition returns for kn-IN / hi-IN, mapped to the
+# transliterated tokens the rules understand. Longest phrases are replaced first.
+NATIVE_WORDS = {
+    # units and purity
+    "ಗ್ರಾಂ": " gram ", "ಗ್ರಾಮ್": " gram ", "ಗ್ರಾಮ": " gram ", "ग्राम": " gram ", "तोला": " tola ", "ತೊಲ": " tola ",
+    "ಕ್ಯಾರೆಟ್": " carat ", "ಕ್ಯಾರಟ್": " carat ", "कैरेट": " carat ", "कैरट": " carat ",
+    # items
+    "ಹಾರ": " haar ", "ನೆಕ್ಲೆಸ್": " haar ", "ಸರ": " sara ", "ಚೈನ್": " chain ", "ಬಳೆ": " bale ", "ಉಂಗುರ": " ungura ",
+    "ಝುಮ್ಕಿ": " jhumki ", "ಜುಮ್ಕಿ": " jhumki ", "ಓಲೆ": " oole ", "ತಾಳಿ": " taali ", "ಮಂಗಳಸೂತ್ರ": " mangalsutra ",
+    "हार": " haar ", "चेन": " chain ", "चैन": " chain ", "कंगन": " kangan ", "कड़ा": " kada ", "अंगूठी": " anguthi ",
+    "झुमका": " jhumka ", "झुमकी": " jhumki ", "मंगलसूत्र": " mangalsutra ",
+    # months
+    "ಜನವರಿ": " january ", "ಫೆಬ್ರವರಿ": " february ", "ಮಾರ್ಚ್": " march ", "ಏಪ್ರಿಲ್": " april ",
+    "ಜೂನ್": " june ", "ಜುಲೈ": " july ", "ಆಗಸ್ಟ್": " august ", "ಸೆಪ್ಟೆಂಬರ್": " september ", "ಅಕ್ಟೋಬರ್": " october ",
+    "ನವೆಂಬರ್": " november ", "ಡಿಸೆಂಬರ್": " december ",
+    "जनवरी": " january ", "फरवरी": " february ", "मार्च": " march ", "अप्रैल": " april ", "मई": " may ",
+    "जून": " june ", "जुलाई": " july ", "अगस्त": " august ", "सितंबर": " september ", "अक्टूबर": " october ",
+    "नवंबर": " november ", "दिसंबर": " december ",
+    # actions
+    "ವಾಪಸ್": " returned ", "ಹಿಂತಿರುಗಿಸಿದ್ದಾರೆ": " returned ", "ಕೊಟ್ಟಿದ್ದಾರೆ": " returned ", "ಸ್ಕ್ರ್ಯಾಪ್": " scrap ",
+    "वापस": " returned ", "लौटाया": " returned ", "स्क्रैप": " scrap ", "बुरादा": " bura ",
+    "ನಾಳೆ": " naale ",
+}
+_EN_MONTHS = ("january", "february", "march", "april", None, "june", "july", "august", "september",
+              "october", "november", "december")   # "May" is skipped: too short to replace safely
+_MORE_MONTHS = {
+    "mr": "जानेवारी फेब्रुवारी मार्च एप्रिल - जून जुलै ऑगस्ट सप्टेंबर ऑक्टोबर नोव्हेंबर डिसेंबर",
+    "gu": "જાન્યુઆરી ફેબ્રુઆરી માર્ચ એપ્રિલ - જૂન જુલાઈ ઓગસ્ટ સપ્ટેમ્બર ઓક્ટોબર નવેમ્બર ડિસેમ્બર",
+    "te": "జనవరి ఫిబ్రవరి మార్చి ఏప్రిల్ - జూన్ జూలై ఆగస్టు సెప్టెంబర్ అక్టోబర్ నవంబర్ డిసెంబర్",
+    "ta": "ஜனவரி பிப்ரவரி மார்ச் ஏப்ரல் - ஜூன் ஜூலை ஆகஸ்ட் செப்டம்பர் அக்டோபர் நவம்பர் டிசம்பர்",
+    "bn": "জানুয়ারি ফেব্রুয়ারি মার্চ এপ্রিল - জুন জুলাই আগস্ট সেপ্টেম্বর অক্টোবর নভেম্বর ডিসেম্বর",
+    "pa": "ਜਨਵਰੀ ਫਰਵਰੀ ਮਾਰਚ ਅਪ੍ਰੈਲ - ਜੂਨ ਜੁਲਾਈ ਅਗਸਤ ਸਤੰਬਰ ਅਕਤੂਬਰ ਨਵੰਬਰ ਦਸੰਬਰ",
+    "ml": "ജനുവരി ഫെബ്രുവരി മാർച്ച് ഏപ്രിൽ - ജൂൺ ജൂലൈ ഓഗസ്റ്റ് സെപ്റ്റംബർ ഒക്ടോബർ നവംബർ ഡിസംബർ",
+}
+for _row in _MORE_MONTHS.values():
+    for _word, _en in zip(_row.split(), _EN_MONTHS):
+        if _word != "-" and _en:
+            NATIVE_WORDS[_word] = f" {_en} "
+
+NATIVE_WORDS.update({
+    # grams / tola / carat in Marathi, Gujarati, Telugu, Tamil, Bengali, Punjabi, Malayalam
+    "ग्रॅम": " gram ", "ગ્રામ": " gram ", "గ్రాములు": " gram ", "గ్రాము": " gram ", "கிராம்": " gram ",
+    "গ্রাম": " gram ", "ਗ੍ਰਾਮ": " gram ", "ഗ്രാം": " gram ",
+    "તોલા": " tola ", "తులాలు": " tola ", "తులం": " tola ", "ভরি": " tola ", "ਤੋਲਾ": " tola ",
+    "कॅरेट": " carat ", "કેરેટ": " carat ", "క్యారెట్": " carat ", "கேரட்": " carat ", "ক্যারেট": " carat ",
+    "ਕੈਰੇਟ": " carat ", "കാരറ്റ്": " carat ",
+    # returned / scrap
+    "परत": " returned ", "પરત": " returned ", "తిరిగి": " returned ", "திருப்பி": " returned ", "ফেরত": " returned ",
+    "ਵਾਪਸ": " returned ", "തിരികെ": " returned ", "पाछो": " returned ",
+    "स्क्रॅप": " scrap ", "સ્ક્રેપ": " scrap ", "స్క్రాప్": " scrap ", "ஸ்கிராப்": " scrap ", "স্ক্র্যাপ": " scrap ",
+    "ਸਕ੍ਰੈਪ": " scrap ", "സ്ക്രാപ്പ്": " scrap ",
+})
+
+
+def _add_item_words() -> None:
+    from ..i18n import ITEM_NAMES
+    for names in ITEM_NAMES.values():
+        for item, word in names.items():
+            if len(word) >= 3 and word not in NATIVE_WORDS:     # very short words could match inside others
+                NATIVE_WORDS[word] = f" {item} "
+
+
+_add_item_words()
+
+# Kannada, Devanagari, Gujarati, Bengali, Gurmukhi, Telugu, Tamil and Malayalam digits -> 0-9
+_DIGITS = str.maketrans("೦೧೨೩೪೫೬೭೮೯०१२३४५६७८९૦૧૨૩૪૫૬૭૮૯০১২৩৪৫৬৭৮৯੦੧੨੩੪੫੬੭੮੯౦౧౨౩౪౫౬౭౮౯௦௧௨௩௪௫௬௭௮௯൦൧൨൩൪൫൬൭൮൯",
+                        "0123456789" * 8)
+
+
+def normalize(text: str, name_aliases: dict[str, str] | None = None) -> str:
+    """Converts native-script words and digits to the transliterated form the rules understand."""
+    out = text.translate(_DIGITS)
+    mapping = {**NATIVE_WORDS, **{k: f" {v} " for k, v in (name_aliases or {}).items()}}
+    for native in sorted(mapping, key=len, reverse=True):
+        if native in out:
+            out = out.replace(native, mapping[native])
+    out = re.sub(r"(\d)\s*\.\s*(\d)", r"\1.\2", out)       # "42 . 350" -> "42.350"
+    return re.sub(r"\s+", " ", out).strip()
 
 
 def _next_date(day: int, month: int, today: date, year: int | None = None) -> date | None:
@@ -117,9 +197,12 @@ def _weights(text: str) -> list[tuple[float, int, bool]]:
     return out
 
 
-def parse(text: str, karigar_names: list[str], today: date, default_karigar: str | None = None) -> dict:
+def parse(text: str, karigar_names: list[str], today: date, default_karigar: str | None = None,
+          name_aliases: dict[str, str] | None = None) -> dict:
+    raw = text
+    text = normalize(text, name_aliases)
     low = text.lower()
-    result: dict = {"raw": text, "source": "rules"}
+    result: dict = {"raw": raw, "normalized": text, "source": "rules"}
 
     is_return = any(re.search(r"\b" + w, low) for w in RETURN_WORDS)
     weights = _weights(text)

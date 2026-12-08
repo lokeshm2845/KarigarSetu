@@ -1,6 +1,9 @@
 """Central configuration. All values can be overridden with environment variables."""
 import os
 from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
 
 # Simulated gold rate used for rupee conversions (NOT a live rate).
 GOLD_RATE_INR_PER_G = float(os.getenv("GOLD_RATE_INR_PER_G", "7400"))
@@ -11,13 +14,17 @@ WASTAGE_TOLERANCE_PP = float(os.getenv("WASTAGE_TOLERANCE_PP", "0.25"))
 # Deadline agent warns this many days before the due date at the latest.
 DEADLINE_WARN_DAYS = int(os.getenv("DEADLINE_WARN_DAYS", "3"))
 
-DB_PATH = os.getenv("KARIGARSETU_DB", ":memory:")
+# SQLite file that holds the ledger, alerts and messages. Use ":memory:" for a throwaway run.
+DB_PATH = os.getenv("KARIGARSETU_DB", str(ROOT / "data" / "karigarsetu.db"))
 
-# "Today" for the demo. The simulated dataset covers orders issued Aug-Oct 2026, so the default
-# replays it up to 20 Oct 2026, leaving some orders still with karigars. Override with DEMO_TODAY.
-DEMO_TODAY = date.fromisoformat(os.getenv("DEMO_TODAY", "2026-10-20"))
+# "Today" for the app. Defaults to the real date. The simulated history is shifted so that it
+# always ends around this day, with some orders still with karigars.
+DEMO_TODAY = date.fromisoformat(os.getenv("DEMO_TODAY", date.today().isoformat()))
 
-# Optional Lyzr agent used as a fallback when the rule-based intake cannot parse a message.
+# The simulated dataset was generated as if "today" were this date; seed.py shifts it to DEMO_TODAY.
+DATASET_ANCHOR = date(2026, 10, 20)
+
+# Optional Lyzr agent used as a fallback by the Intake Agent and the Copilot.
 LYZR_API_KEY = os.getenv("LYZR_API_KEY", "")
 LYZR_AGENT_ID = os.getenv("LYZR_AGENT_ID", "")
 LYZR_API_URL = os.getenv("LYZR_API_URL", "https://agent-prod.studio.lyzr.ai/v3/inference/chat/")
